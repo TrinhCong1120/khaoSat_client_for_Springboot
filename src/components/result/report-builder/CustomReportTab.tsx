@@ -1246,12 +1246,17 @@ export default function CustomReportTab({
                                 </div>
 
                                 {isBinningActive && (
-                                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 rounded-xl border border-blue-100 bg-blue-50/40 p-4 dark:border-blue-900/40 dark:bg-blue-950/20">
-                                    {/* Step size */}
+                                  <div className="space-y-3.5 rounded-xl border border-blue-200/70 bg-gradient-to-b from-blue-50/60 to-slate-50/40 p-3.5 dark:border-blue-900/50 dark:from-blue-950/30 dark:to-slate-900/40">
+                                    {/* Hàng 1: Bước nhảy (Δ) + Phím chọn nhanh */}
                                     <div className="space-y-1.5">
-                                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                        Bước nhảy (Δ)
-                                      </label>
+                                      <div className="flex flex-wrap items-center justify-between gap-1">
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                          Bước nhảy (Δ)
+                                        </label>
+                                        <span className="text-[10px] text-slate-400">
+                                          Độ rộng từng khoảng gom nhóm
+                                        </span>
+                                      </div>
                                       <div className="flex flex-wrap items-center gap-2">
                                         <input
                                           type="number"
@@ -1264,10 +1269,10 @@ export default function CustomReportTab({
                                               stepSize: parseFloat(e.target.value) || 0.5,
                                             })
                                           }
-                                          className="h-8 w-24 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+                                          className="h-8 w-24 shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
                                         />
-                                        <div className="flex flex-wrap gap-1">
-                                          {[0.25, 0.5, 1, 5].map((s) => (
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          {[0.25, 0.5, 1, 2, 5].map((s) => (
                                             <button
                                               key={s}
                                               type="button"
@@ -1278,7 +1283,7 @@ export default function CustomReportTab({
                                                   decimalPlaces: s < 1 ? (s === 0.25 ? 2 : 1) : 0,
                                                 })
                                               }
-                                              className={`rounded-md px-2 py-1 text-[11px] font-bold transition whitespace-nowrap ${
+                                              className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-bold transition whitespace-nowrap shadow-2xs ${
                                                 binConfig.stepSize === s
                                                   ? "bg-blue-600 text-white shadow-xs"
                                                   : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
@@ -1291,58 +1296,61 @@ export default function CustomReportTab({
                                       </div>
                                     </div>
 
-                                    {/* Min & Max Ticks grouped together */}
-                                    <div className="space-y-1.5">
-                                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                        Giới hạn trục (Min → Max)
-                                      </label>
-                                      <div className="flex items-center gap-2">
-                                        <input
-                                          type="number"
-                                          step="any"
-                                          placeholder="Min (Tự động)"
-                                          value={binConfig.minTick ?? ""}
-                                          onChange={(e) =>
-                                            handleUpdateBinning(gIdx, {
-                                              ...binConfig,
-                                              minTick: e.target.value === "" ? undefined : parseFloat(e.target.value),
-                                            })
-                                          }
-                                          className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-                                        />
-                                        <span className="text-slate-400 font-bold">→</span>
-                                        <input
-                                          type="number"
-                                          step="any"
-                                          placeholder="Max (Tự động)"
-                                          value={binConfig.maxTick ?? ""}
-                                          onChange={(e) =>
-                                            handleUpdateBinning(gIdx, {
-                                              ...binConfig,
-                                              maxTick: e.target.value === "" ? undefined : parseFloat(e.target.value),
-                                            })
-                                          }
-                                          className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-                                        />
+                                    {/* Hàng 2: Giới hạn trục & Lấp đầy mốc */}
+                                    <div className="grid grid-cols-1 gap-3 pt-2 border-t border-blue-100 dark:border-blue-900/40 sm:grid-cols-2">
+                                      {/* Min & Max Ticks grouped together */}
+                                      <div className="space-y-1.5">
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                          Giới hạn trục (Min → Max)
+                                        </label>
+                                        <div className="flex items-center gap-2">
+                                          <input
+                                            type="number"
+                                            step="any"
+                                            placeholder="Min (Tự động)"
+                                            value={binConfig.minTick ?? ""}
+                                            onChange={(e) =>
+                                              handleUpdateBinning(gIdx, {
+                                                ...binConfig,
+                                                minTick: e.target.value === "" ? undefined : parseFloat(e.target.value),
+                                              })
+                                            }
+                                            className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+                                          />
+                                          <span className="text-slate-400 font-bold shrink-0">→</span>
+                                          <input
+                                            type="number"
+                                            step="any"
+                                            placeholder="Max (Tự động)"
+                                            value={binConfig.maxTick ?? ""}
+                                            onChange={(e) =>
+                                              handleUpdateBinning(gIdx, {
+                                                ...binConfig,
+                                                maxTick: e.target.value === "" ? undefined : parseFloat(e.target.value),
+                                              })
+                                            }
+                                            className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+                                          />
+                                        </div>
                                       </div>
-                                    </div>
 
-                                    {/* Fill empty ticks */}
-                                    <div className="flex items-center pt-2 sm:pt-6 sm:col-span-2 lg:col-span-1">
-                                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                                        <input
-                                          type="checkbox"
-                                          checked={binConfig.fillEmptyTicks ?? true}
-                                          onChange={(e) =>
-                                            handleUpdateBinning(gIdx, {
-                                              ...binConfig,
-                                              fillEmptyTicks: e.target.checked,
-                                            })
-                                          }
-                                          className="size-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                                        />
-                                        Lấp đầy mốc trống (Trục liên tục)
-                                      </label>
+                                      {/* Fill empty ticks */}
+                                      <div className="flex items-end">
+                                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                          <input
+                                            type="checkbox"
+                                            checked={binConfig.fillEmptyTicks ?? true}
+                                            onChange={(e) =>
+                                              handleUpdateBinning(gIdx, {
+                                                ...binConfig,
+                                                fillEmptyTicks: e.target.checked,
+                                              })
+                                            }
+                                            className="size-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                                          />
+                                          <span>Lấp đầy mốc trống (Trục liên tục)</span>
+                                        </label>
+                                      </div>
                                     </div>
                                   </div>
                                 )}
