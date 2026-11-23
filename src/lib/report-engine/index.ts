@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./math-utils";
 export * from "./extractors";
 export * from "./computed";
 export * from "./filter";

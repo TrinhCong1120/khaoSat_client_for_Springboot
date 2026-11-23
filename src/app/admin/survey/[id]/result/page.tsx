@@ -316,8 +316,20 @@ export default function SurveyReportPage() {
     void loadSurvey();
   }, [loadSurvey]);
 
+  const mergeWithPermanentFieldsRef = useRef(mergeWithPermanentFields);
+  useEffect(() => {
+    mergeWithPermanentFieldsRef.current = mergeWithPermanentFields;
+  }, [mergeWithPermanentFields]);
+
+  const lastFetchedDatasetKeyRef = useRef<string>("");
   useEffect(() => {
     if (!surveyId) return;
+    // Chỉ tải dataset khi vào tab Báo cáo tùy chỉnh hoặc mở modal xuất file
+    if (tab !== "custom" && !isExportModalOpen) return;
+    const fetchKey = `${surveyId}_${includePii}_${asOf}`;
+    if (lastFetchedDatasetKeyRef.current === fetchKey) return;
+    lastFetchedDatasetKeyRef.current = fetchKey;
+
     let live = true;
     setDatasetLoading(true);
     void fetchSurveyDataset(surveyId, includePii)
@@ -333,7 +345,7 @@ export default function SurveyReportPage() {
     return () => {
       live = false;
     };
-  }, [asOf, includePii, surveyId]);
+  }, [asOf, includePii, isExportModalOpen, surveyId, tab]);
 
   const reloadSavedViews = useCallback(async () => {
     if (!surveyId) return;
@@ -392,7 +404,7 @@ export default function SurveyReportPage() {
           setReportDefinition({
             ...createDefaultReportDefinition(questions),
             ...viewDef,
-            computedFields: mergeWithPermanentFields(viewDef.computedFields),
+            computedFields: mergeWithPermanentFieldsRef.current(viewDef.computedFields),
           });
         }
       }
@@ -409,14 +421,14 @@ export default function SurveyReportPage() {
           const loadedDef = defaultDashboard.definition as unknown as CustomDashboardDefinition;
           setCustomDashboardDef({
             ...loadedDef,
-            computedFields: mergeWithPermanentFields(loadedDef.computedFields),
+            computedFields: mergeWithPermanentFieldsRef.current(loadedDef.computedFields),
           });
         }
       }
     } catch {
       // ignore if user lacks views access or offline
     }
-  }, [mergeWithPermanentFields, questions, surveyId]);
+  }, [questions, surveyId]);
 
   useEffect(() => {
     void reloadSavedViews();
@@ -620,13 +632,21 @@ export default function SurveyReportPage() {
     [activeCustomViewId, activeViewId, reloadSavedViews, surveyId]
   );
 
+  const lastFetchedStatsKeyRef = useRef<string>("");
   useEffect(() => {
     if (!surveyId) return;
+    // Chỉ tải thống kê câu hỏi khi vào tab Phân tích câu hỏi hoặc Báo cáo tùy chỉnh
+    if (tab !== "questions" && tab !== "custom") return;
+
+    const filterKey = JSON.stringify(filter);
+    const fetchKey = `${surveyId}_${filterKey}_${asOf}`;
+    if (lastFetchedStatsKeyRef.current === fetchKey) return;
+    lastFetchedStatsKeyRef.current = fetchKey;
+
     let live = true;
     const filtered = Object.keys(filter).length > 0;
     setStatisticsLoading(true);
     setStatisticsError("");
-    setStatistics(null);
     void fetch(`${reportBase}/statistics${filtered ? "/filter" : ""}`, {
       method: filtered ? "POST" : "GET",
       headers: {
@@ -649,7 +669,7 @@ export default function SurveyReportPage() {
     return () => {
       live = false;
     };
-  }, [filter, reportBase, surveyId]);
+  }, [asOf, filter, reportBase, surveyId, tab]);
 
   useEffect(() => {
     if (!surveyId || !valid) return;

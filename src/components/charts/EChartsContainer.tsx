@@ -13,6 +13,7 @@ export interface EChartsContainerProps {
   theme?: "dark" | "light" | "auto";
   emptyText?: string;
   onEvents?: Record<string, (params: unknown) => void>;
+  lazy?: boolean;
 }
 
 export const ECHARTS_PALETTE = [
@@ -45,11 +46,34 @@ export default function EChartsContainer({
   loading = false,
   theme = "auto",
   onEvents,
+  lazy = true,
 }: EChartsContainerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartInstanceRef = useRef<ECharts | null>(null);
   const [isDark, setIsDark] = useState<boolean>(false);
   const [chartReadyCount, setChartReadyCount] = useState<number>(0);
+  const [isVisible, setIsVisible] = useState<boolean>(!lazy);
+
+  // Lazy render when scrolled into viewport
+  useEffect(() => {
+    if (!lazy || typeof window === "undefined" || !("IntersectionObserver" in window)) {
+      setIsVisible(true);
+      return;
+    }
+    const target = containerRef.current;
+    if (!target) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "250px" }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [lazy]);
 
   // Detect current system dark mode
   useEffect(() => {
@@ -107,9 +131,9 @@ export default function EChartsContainer({
     }
   }, []);
 
-  // Initialize and update chart whenever activeTheme changes
+  // Initialize and update chart whenever activeTheme changes or becomes visible
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!isVisible || !containerRef.current) return;
 
     let isDisposed = false;
     let resizeObserver: ResizeObserver | null = null;
@@ -165,7 +189,7 @@ export default function EChartsContainer({
         chartInstanceRef.current = null;
       }
     };
-  }, [activeTheme, applyOption, isDark, loading]);
+  }, [activeTheme, applyOption, isDark, isVisible, loading]);
 
   // Bind and unbind events safely whenever onEvents or chart changes
   useEffect(() => {

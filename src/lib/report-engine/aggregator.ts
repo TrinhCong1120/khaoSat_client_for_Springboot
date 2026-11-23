@@ -10,6 +10,12 @@ import {
   buildDynamicEqualWidthRanges,
 } from "./computed";
 import {
+  safeMin,
+  safeMax,
+  safeMinNullable,
+  safeMaxNullable,
+} from "./math-utils";
+import {
   extractArrayValues,
   extractText,
   getQuestionLabel,
@@ -109,8 +115,8 @@ export function buildContinuousTickAxis(
   const decimals =
     config.decimalPlaces ?? (step < 1 ? Math.min(4, String(step).split(".")[1]?.length ?? 1) : 0);
 
-  const minVal = config.minTick ?? (observedValues.length > 0 ? Math.min(...observedValues) : 0);
-  const maxVal = config.maxTick ?? (observedValues.length > 0 ? Math.max(...observedValues) : 0);
+  const minVal = config.minTick ?? (observedValues.length > 0 ? safeMin(observedValues) : 0);
+  const maxVal = config.maxTick ?? (observedValues.length > 0 ? safeMax(observedValues) : 0);
 
   if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || minVal > maxVal) {
     return [];
@@ -347,7 +353,7 @@ function computeCellForGroup(
       };
     }
     case "min": {
-      const min = Math.min(...nums);
+      const min = safeMin(nums);
       const exactIds = Array.from(
         new Set(samples.filter((s) => Math.abs(s.num - min) < 1e-9).map((s) => s.recordId))
       );
@@ -358,7 +364,7 @@ function computeCellForGroup(
       };
     }
     case "max": {
-      const max = Math.max(...nums);
+      const max = safeMax(nums);
       const exactIds = Array.from(
         new Set(samples.filter((s) => Math.abs(s.num - max) < 1e-9).map((s) => s.recordId))
       );
@@ -523,8 +529,8 @@ export function aggregateReport(
     if (numericCells.length < 2) continue;
 
     const vals = numericCells.map((c) => c.value as number);
-    const maxVal = Math.max(...vals);
-    const minVal = Math.min(...vals);
+    const maxVal = safeMax(vals);
+    const minVal = safeMin(vals);
     if (Math.abs(maxVal - minVal) < 1e-9) continue;
 
     for (const c of numericCells) {
@@ -701,8 +707,8 @@ function buildPivotMatrix(
   }
 
   if ((measure.highlightBest || measure.highlightWorst) && allPivotVals.length >= 2) {
-    const maxV = Math.max(...allPivotVals);
-    const minV = Math.min(...allPivotVals);
+    const maxV = safeMax(allPivotVals);
+    const minV = safeMin(allPivotVals);
     if (Math.abs(maxV - minV) > 1e-9) {
       for (const rk of rowKeys) {
         for (const ck of colKeys) {
@@ -865,8 +871,8 @@ export function computeOverviewQuestions(
 
       if (nums.length > 0) {
         avg = Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2));
-        min = Math.min(...nums);
-        max = Math.max(...nums);
+        min = safeMin(nums);
+        max = safeMax(nums);
         const sorted = [...nums].sort((a, b) => a - b);
         const mid = Math.floor(sorted.length / 2);
         median = Number(
@@ -1058,8 +1064,8 @@ export function computeOverviewQuestions(
             columnLabel: col.label,
             filledCount: colFilled.get(col.id) ?? 0,
             averageValue: nums.length > 0 ? Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2)) : null,
-            minValue: nums.length > 0 ? Math.min(...nums) : null,
-            maxValue: nums.length > 0 ? Math.max(...nums) : null,
+            minValue: safeMinNullable(nums),
+            maxValue: safeMaxNullable(nums),
           };
         });
         base.matrixStatistics = { totalResponses: answeredCount, columns };
@@ -1135,8 +1141,8 @@ export function computeOverviewComputedFields(
 
       if (nums.length > 0) {
         avg = Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2));
-        min = Math.min(...nums);
-        max = Math.max(...nums);
+        min = safeMin(nums);
+        max = safeMax(nums);
         const sorted = [...nums].sort((a, b) => a - b);
         const mid = Math.floor(sorted.length / 2);
         median = Number(

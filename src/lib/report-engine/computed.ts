@@ -1,4 +1,5 @@
 import type { DatasetRecord, SurveyResultQuestion } from "@/types/report";
+import { safeMin, safeMax } from "./math-utils";
 import {
   extractText,
   parseSmartNumber,
@@ -98,8 +99,8 @@ export function buildDynamicEqualWidthRanges(
   binCount = 5
 ): Array<{ label: string; min: number; max: number; inclusiveMax: boolean }> {
   if (values.length === 0) return [];
-  const rawMin = Math.min(...values);
-  const rawMax = Math.max(...values);
+  const rawMin = safeMin(values);
+  const rawMax = safeMax(values);
   if (rawMin === rawMax) {
     return [{ label: `${formatNumCompact(rawMin)}`, min: rawMin, max: rawMin, inclusiveMax: true }];
   }

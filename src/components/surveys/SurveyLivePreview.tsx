@@ -16,6 +16,7 @@ import ProvinceWardSelect, {
   type ProvinceWardValue,
 } from "@/components/form/ProvinceWardSelect";
 import { getQuestionTypeCode } from "@/types/survey";
+import { safeMinNullable, safeMaxNullable } from "@/lib/report-engine";
 
 interface PreviewOption {
   id: string;
@@ -388,7 +389,7 @@ export default function SurveyLivePreview({
       const nums = children
         .map((c) => currentAnswers[c.id]?.answerNumber)
         .filter((n): n is number => typeof n === "number" && !isNaN(n));
-      return nums.length > 0 ? Math.min(...nums) : null;
+      return safeMinNullable(nums);
     }
 
     // 11. MAX
@@ -396,7 +397,7 @@ export default function SurveyLivePreview({
       const nums = children
         .map((c) => currentAnswers[c.id]?.answerNumber)
         .filter((n): n is number => typeof n === "number" && !isNaN(n));
-      return nums.length > 0 ? Math.max(...nums) : null;
+      return safeMaxNullable(nums);
     }
 
     return null;

@@ -1,5 +1,6 @@
 import { parseSmartNumber, extractText } from "../extractors";
 import { FormulaErrorValue } from "../types";
+import { safeMin, safeMax } from "../math-utils";
 
 export type FormulaRuntimeValue = string | number | boolean | null | FormulaErrorValue;
 
@@ -282,8 +283,8 @@ export function evaluateEagerFunction(
       }
       if (name === "SUM") return nums.reduce((acc, v) => acc + v, 0);
       if (name === "AVG") return nums.reduce((acc, v) => acc + v, 0) / nums.length;
-      if (name === "MIN") return Math.min(...nums);
-      return Math.max(...nums);
+      if (name === "MIN") return safeMin(nums);
+      return safeMax(nums);
     }
 
     case "COUNT": {

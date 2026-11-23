@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { FiBarChart2, FiList, FiSearch, FiSliders } from "react-icons/fi";
 import EChartsContainer, { ECHARTS_PALETTE, type EChartsOption } from "@/components/charts/EChartsContainer";
-import { buildDynamicEqualWidthRanges } from "@/lib/report-engine";
+import { buildDynamicEqualWidthRanges, safeMin, safeMax } from "@/lib/report-engine";
 import type { DatasetRecord, SurveyQuestionStatistic } from "@/types/report";
 
 interface ScoreRangeHistogramProps {
@@ -49,8 +49,8 @@ export default function ScoreRangeHistogram({
     if (validData.length === 0) return { minVal: 0, maxVal: 0 };
     const nums = validData.map((d) => d.value);
     return {
-      minVal: Math.min(...nums),
-      maxVal: Math.max(...nums),
+      minVal: safeMin(nums),
+      maxVal: safeMax(nums),
     };
   }, [validData]);
 
