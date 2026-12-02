@@ -11,7 +11,8 @@ const DEBOUNCE_MS = 150;
 export function useReportEngine(
   records: DatasetRecord[],
   questions: SurveyResultQuestion[],
-  definition: ReportDefinition
+  definition: ReportDefinition,
+  enabled = true
 ): { output: ReportOutput; isComputing: boolean } {
   const [debouncedDef, setDebouncedDef] = useState(definition);
   const [workerState, setWorkerState] = useState<{
@@ -22,11 +23,12 @@ export function useReportEngine(
   const reqIdRef = useRef(0);
 
   useEffect(() => {
+    if (!enabled) return;
     const timer = window.setTimeout(() => setDebouncedDef(definition), DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [definition]);
+  }, [definition, enabled]);
 
-  const useWorker = records.length > WORKER_THRESHOLD && typeof Worker !== "undefined";
+  const useWorker = enabled && records.length > WORKER_THRESHOLD && typeof Worker !== "undefined";
 
   const jobKey = useMemo(
     () => `${records.length}:${questions.length}:${JSON.stringify(debouncedDef)}`,
@@ -34,9 +36,9 @@ export function useReportEngine(
   );
 
   const syncOutput = useMemo(() => {
-    if (useWorker) return null;
+    if (!enabled || useWorker) return null;
     return runReportPipeline(records, questions, debouncedDef);
-  }, [useWorker, records, questions, debouncedDef]);
+  }, [enabled, useWorker, records, questions, debouncedDef]);
 
   useEffect(() => {
     if (!useWorker) return;

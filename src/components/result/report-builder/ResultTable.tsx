@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownUp, Award, MousePointerClick, TrendingDown } from "lucide-react";
 import type { MeasureSpec, ReportDefinition, ReportOutput, ResultCell } from "@/lib/report-engine";
 import type { DatasetRecord } from "@/types/report";
@@ -12,6 +13,12 @@ type Props = {
   onChangeSort?: (sortBy: string, sortDir: "asc" | "desc") => void;
   onDrillDown: (
     records: DatasetRecord[],
+    title: string,
+    subtitle?: string,
+    targetQuestionId?: string
+  ) => void;
+  onServerDrillDown?: (
+    selectedGroupValues: string[],
     title: string,
     subtitle?: string,
     targetQuestionId?: string
@@ -28,12 +35,22 @@ export default function ResultTable({
   recordMap,
   onChangeSort,
   onDrillDown,
+  onServerDrillDown,
   onClearFilters,
   embedded = false,
   compact = false,
   title,
 }: Props) {
   const isCompact = compact || embedded;
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const shouldVirtualize = !output.pivotMatrix && output.rows.length > 50;
+
+  const rowVirtualizer = useVirtualizer({
+    count: shouldVirtualize ? output.rows.length : 0,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => (isCompact ? 34 : 42),
+    overscan: 10,
+  });
 
   const resolveRecords = (ids: string[]) =>
     ids.map((id) => recordMap.get(id)).filter((r): r is DatasetRecord => Boolean(r));
@@ -43,7 +60,7 @@ export default function ResultTable({
     return m.field.split(":")[1];
   };
 
-  if (output.filteredRecords.length === 0) {
+  if (output.filteredRecords.length === 0 && output.rows.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-slate-900">
         <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
@@ -146,9 +163,20 @@ export default function ResultTable({
                           cell={cell}
                           compact={isCompact}
                           onClick={() => {
-                            if (!cell || cell.recordIds.length === 0) return;
+                            if (!cell) return;
+                            const recs = resolveRecords(cell.recordIds);
+                            if (recs.length === 0 && onServerDrillDown) {
+                              onServerDrillDown(
+                                [rk, ck],
+                                `${rk} · ${ck} (${pivot.measureLabel}: ${cell.displayValue})`,
+                                "Đang tải danh sách phản hồi từ máy chủ...",
+                                targetQId
+                              );
+                              return;
+                            }
+                            if (recs.length === 0) return;
                             onDrillDown(
-                              resolveRecords(cell.recordIds),
+                              recs,
                               `${rk} · ${ck} (${pivot.measureLabel}: ${cell.displayValue})`,
                               `Bao gồm ${cell.recordIds.length} bài nộp khớp điều kiện`,
                               targetQId
@@ -168,9 +196,20 @@ export default function ResultTable({
                       compact={isCompact}
                       onClick={() => {
                         const cell = pivot.rowTotals[rk];
-                        if (!cell || cell.recordIds.length === 0) return;
+                        if (!cell) return;
+                        const recs = resolveRecords(cell.recordIds);
+                        if (recs.length === 0 && onServerDrillDown) {
+                          onServerDrillDown(
+                            [rk],
+                            `Nhóm ${rk} (${pivot.measureLabel}: ${cell.displayValue})`,
+                            "Đang tải danh sách phản hồi từ máy chủ...",
+                            targetQId
+                          );
+                          return;
+                        }
+                        if (recs.length === 0) return;
                         onDrillDown(
-                          resolveRecords(cell.recordIds),
+                          recs,
                           `Nhóm ${rk} (${pivot.measureLabel}: ${cell.displayValue})`,
                           `${cell.recordIds.length} phản hồi trong hàng này`,
                           targetQId
@@ -277,9 +316,16 @@ export default function ResultTable({
         <LegendBadges />
       </div>
 
-      <div className="overflow-x-auto">
+      <div
+        ref={tableScrollRef}
+        className={shouldVirtualize ? "max-h-[480px] overflow-auto" : "overflow-x-auto"}
+      >
         <table className="w-full min-w-[640px] text-left text-xs" data-testid="rb-result-table">
-          <thead className="bg-slate-50 text-slate-600 dark:bg-slate-950 dark:text-slate-300">
+          <thead
+            className={`bg-slate-50 text-slate-600 dark:bg-slate-950 dark:text-slate-300 ${
+              shouldVirtualize ? "sticky top-0 z-10 shadow-xs" : ""
+            }`}
+          >
             <tr>
               {groupCols.map((label, idx) => (
                 <th
@@ -327,65 +373,113 @@ export default function ResultTable({
           </thead>
 
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {output.rows.map((row) => {
-              const rowLabel = row.groupValues.join(" / ");
-              return (
-                <tr key={row.rowKey} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                  {row.groupValues.map((gv, gIdx) => (
-                    <td
-                      key={gIdx}
-                      className={`font-semibold text-slate-900 dark:text-white ${
-                        isCompact ? "px-2.5 py-1 text-xs" : "px-4 py-2.5"
-                      }`}
-                    >
-                      {gIdx === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onDrillDown(
-                              resolveRecords(row.groupRecordIds),
-                              `Nhóm: ${rowLabel}`,
-                              `${row.groupRecordIds.length} bài nộp thuộc nhóm này`
-                            )
-                          }
-                          className="text-left hover:text-blue-600 hover:underline"
-                        >
-                          {gv}
-                        </button>
-                      ) : (
-                        gv
-                      )}
-                    </td>
-                  ))}
+            {(() => {
+              const colSpan = groupCols.length + definition.measures.length;
+              const virtualItems = shouldVirtualize ? rowVirtualizer.getVirtualItems() : null;
+              const paddingTop =
+                virtualItems && virtualItems.length > 0 ? virtualItems[0].start : 0;
+              const paddingBottom =
+                virtualItems && virtualItems.length > 0
+                  ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end
+                  : 0;
+              const rowsToRender = virtualItems
+                ? virtualItems.map((vItem) => output.rows[vItem.index]).filter(Boolean)
+                : output.rows;
 
-                  {definition.measures.map((m) => {
-                    const cell = row.cells[m.id];
-                    const targetQId = extractTargetQuestionId(m);
+              return (
+                <>
+                  {paddingTop > 0 && (
+                    <tr>
+                      <td colSpan={colSpan} style={{ height: `${paddingTop}px`, padding: 0 }} />
+                    </tr>
+                  )}
+                  {rowsToRender.map((row) => {
+                    const rowLabel = row.groupValues.join(" / ");
                     return (
-                      <td
-                        key={m.id}
-                        className={`text-right tabular-nums ${isCompact ? "px-2.5 py-1 text-xs" : "px-4 py-2"}`}
-                      >
-                        <ClickableResultCell
-                          cell={cell}
-                          compact={isCompact}
-                          dataTestId={`rb-cell-${row.rowKey}-${m.id}`}
-                          onClick={() => {
-                            if (!cell || cell.recordIds.length === 0) return;
-                            onDrillDown(
-                              resolveRecords(cell.recordIds),
-                              `${rowLabel} · ${m.label || m.agg} = ${cell.displayValue}`,
-                              `Hiển thị chính xác ${cell.recordIds.length} phản hồi đạt giá trị này`,
-                              targetQId
-                            );
-                          }}
-                        />
-                      </td>
+                      <tr key={row.rowKey} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        {row.groupValues.map((gv, gIdx) => (
+                          <td
+                            key={gIdx}
+                            className={`font-semibold text-slate-900 dark:text-white ${
+                              isCompact ? "px-2.5 py-1 text-xs" : "px-4 py-2.5"
+                            }`}
+                          >
+                            {gIdx === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const recs = resolveRecords(row.groupRecordIds);
+                                  if (recs.length === 0 && onServerDrillDown) {
+                                    onServerDrillDown(
+                                      row.groupValues,
+                                      `Nhóm: ${rowLabel}`,
+                                      "Đang tải danh sách phản hồi từ máy chủ..."
+                                    );
+                                    return;
+                                  }
+                                  onDrillDown(
+                                    recs,
+                                    `Nhóm: ${rowLabel}`,
+                                    `${row.groupRecordIds.length} bài nộp thuộc nhóm này`
+                                  );
+                                }}
+                                className="text-left hover:text-blue-600 hover:underline"
+                              >
+                                {gv}
+                              </button>
+                            ) : (
+                              gv
+                            )}
+                          </td>
+                        ))}
+
+                        {definition.measures.map((m) => {
+                          const cell = row.cells[m.id];
+                          const targetQId = extractTargetQuestionId(m);
+                          return (
+                            <td
+                              key={m.id}
+                              className={`text-right tabular-nums ${isCompact ? "px-2.5 py-1 text-xs" : "px-4 py-2"}`}
+                            >
+                              <ClickableResultCell
+                                cell={cell}
+                                compact={isCompact}
+                                dataTestId={`rb-cell-${row.rowKey}-${m.id}`}
+                                onClick={() => {
+                                  if (!cell) return;
+                                  const recs = resolveRecords(cell.recordIds);
+                                  if (recs.length === 0 && onServerDrillDown) {
+                                    onServerDrillDown(
+                                      row.groupValues,
+                                      `${rowLabel} · ${m.label || m.agg} = ${cell.displayValue}`,
+                                      "Đang tải danh sách phản hồi từ máy chủ...",
+                                      targetQId
+                                    );
+                                    return;
+                                  }
+                                  if (recs.length === 0) return;
+                                  onDrillDown(
+                                    recs,
+                                    `${rowLabel} · ${m.label || m.agg} = ${cell.displayValue}`,
+                                    `Hiển thị chính xác ${cell.recordIds.length} phản hồi đạt giá trị này`,
+                                    targetQId
+                                  );
+                                }}
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
                     );
                   })}
-                </tr>
+                  {paddingBottom > 0 && (
+                    <tr>
+                      <td colSpan={colSpan} style={{ height: `${paddingBottom}px`, padding: 0 }} />
+                    </tr>
+                  )}
+                </>
               );
-            })}
+            })()}
           </tbody>
 
           {output.grandTotalRow && (

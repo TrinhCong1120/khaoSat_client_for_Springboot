@@ -755,10 +755,6 @@ export default function SummaryTab({
     [activeDatasetRecords]
   );
 
-  if (loading && !data && !output) {
-    return <div className="h-72 animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-800" aria-label="Đang tải báo cáo" />;
-  }
-
   const computedFieldIds = useMemo(() => {
     const ids = new Set<string>();
     if (definition?.computedFields) {
@@ -789,6 +785,15 @@ export default function SummaryTab({
       (q) => !q.questionId.startsWith("computed:") && !computedFieldIds.has(q.questionId)
     );
   }, [mode, output, dataset, data?.questions, computedFieldIds]);
+
+  const hasAnySource = Boolean(
+    (data?.questions && data.questions.length > 0) ||
+      (dataset && output?.overviewQuestions && output.overviewQuestions.length > 0)
+  );
+
+  if (loading && !hasAnySource) {
+    return <div className="h-72 animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-800" aria-label="Đang tải báo cáo" />;
+  }
 
   if (mode === "questions") {
     const byId = new Map(standardQuestions.map((question) => [question.questionId, question]));

@@ -29,12 +29,53 @@ export const ECHARTS_PALETTE = [
   "#e11d48", // rose-600
 ];
 
-// Lazy-load echarts only in the browser to prevent Next.js SSR / Node memory bloat
-let echartsModulePromise: Promise<typeof import("echarts")> | null = null;
+// Lazy-load echarts/core with tree-shaken modules only in the browser
+let echartsModulePromise: Promise<typeof import("echarts/core")> | null = null;
 const getECharts = () => {
   if (typeof window === "undefined") return Promise.reject(new Error("SSR"));
   if (!echartsModulePromise) {
-    echartsModulePromise = import("echarts");
+    echartsModulePromise = Promise.all([
+      import("echarts/core"),
+      import("echarts/charts"),
+      import("echarts/components"),
+      import("echarts/features"),
+      import("echarts/renderers"),
+    ]).then(
+      ([
+        echarts,
+        { BarChart, LineChart, PieChart, RadarChart },
+        {
+          GridComponent,
+          TooltipComponent,
+          LegendComponent,
+          ToolboxComponent,
+          DataZoomComponent,
+          MarkPointComponent,
+          RadarComponent,
+          TitleComponent,
+        },
+        { LegacyGridContainLabel },
+        { CanvasRenderer },
+      ]) => {
+        echarts.use([
+          BarChart,
+          LineChart,
+          PieChart,
+          RadarChart,
+          GridComponent,
+          TooltipComponent,
+          LegendComponent,
+          ToolboxComponent,
+          DataZoomComponent,
+          MarkPointComponent,
+          RadarComponent,
+          TitleComponent,
+          LegacyGridContainLabel,
+          CanvasRenderer,
+        ]);
+        return echarts;
+      }
+    );
   }
   return echartsModulePromise;
 };
@@ -115,9 +156,16 @@ export default function EChartsContainer({
       // Ignore if chart is not yet rendered or has no series
     }
 
+    const seriesList = Array.isArray(opt.series) ? opt.series : opt.series ? [opt.series] : [];
+    const totalPoints = seriesList.reduce((acc, s) => {
+      const data = (s as { data?: unknown[] })?.data;
+      return acc + (Array.isArray(data) ? data.length : 0);
+    }, 0);
+
     const themedOption: EChartsOption = {
       backgroundColor: "transparent",
       color: ECHARTS_PALETTE,
+      animation: totalPoints <= 200,
       ...opt,
     };
 
@@ -158,11 +206,12 @@ export default function EChartsContainer({
       applyOption(chart, optionRef.current);
 
       if (loading) {
+        const darkMode = activeTheme === "dark";
         chart.showLoading({
           text: "Đang tải dữ liệu...",
           color: "#2563eb",
-          textColor: isDark ? "#94a3b8" : "#475569",
-          maskColor: isDark ? "rgba(15, 23, 42, 0.6)" : "rgba(255, 255, 255, 0.6)",
+          textColor: darkMode ? "#94a3b8" : "#475569",
+          maskColor: darkMode ? "rgba(15, 23, 42, 0.6)" : "rgba(255, 255, 255, 0.6)",
         });
       }
 
@@ -189,7 +238,8 @@ export default function EChartsContainer({
         chartInstanceRef.current = null;
       }
     };
-  }, [activeTheme, applyOption, isDark, isVisible, loading]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTheme, applyOption, isVisible]);
 
   // Bind and unbind events safely whenever onEvents or chart changes
   useEffect(() => {

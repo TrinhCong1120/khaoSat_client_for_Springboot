@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,16 +24,45 @@ import {
 } from "lucide-react";
 import { FcGoogle } from "react-icons/fc";
 import ApiNotFound from "@/components/common/ApiNotFound";
-import ComputedFieldsDrawer from "@/components/result/report-builder/ComputedFieldsDrawer";
-import CustomReportTab from "@/components/result/report-builder/CustomReportTab";
-import ExportReportModal from "@/components/result/report-builder/ExportReportModal";
 import FilterBuilderBar from "@/components/result/report-builder/FilterBuilderBar";
 import ReportToolbar from "@/components/result/report-builder/ReportToolbar";
-import SaveViewModal from "@/components/result/report-builder/SaveViewModal";
-import ResponseListTab from "@/components/result/ResponseListTab";
-import SummaryTab from "@/components/result/SummaryTab";
 import SurveyDashboardTab from "@/components/result/SurveyDashboardTab";
-import GoogleAccountManagerModal from "@/components/surveys/GoogleAccountManagerModal";
+
+const TabLoadingFallback = () => (
+  <div className="space-y-4 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+    <div className="h-6 w-1/3 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+    <div className="h-64 w-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" />
+  </div>
+);
+
+const CustomReportTab = dynamic(
+  () => import("@/components/result/report-builder/CustomReportTab"),
+  { ssr: false, loading: TabLoadingFallback }
+);
+const SummaryTab = dynamic(
+  () => import("@/components/result/SummaryTab"),
+  { ssr: false, loading: TabLoadingFallback }
+);
+const ResponseListTab = dynamic(
+  () => import("@/components/result/ResponseListTab"),
+  { ssr: false, loading: TabLoadingFallback }
+);
+const ComputedFieldsDrawer = dynamic(
+  () => import("@/components/result/report-builder/ComputedFieldsDrawer"),
+  { ssr: false }
+);
+const ExportReportModal = dynamic(
+  () => import("@/components/result/report-builder/ExportReportModal"),
+  { ssr: false }
+);
+const SaveViewModal = dynamic(
+  () => import("@/components/result/report-builder/SaveViewModal"),
+  { ssr: false }
+);
+const GoogleAccountManagerModal = dynamic(
+  () => import("@/components/surveys/GoogleAccountManagerModal"),
+  { ssr: false }
+);
 import { useCustomDashboardEngine } from "@/hooks/useCustomDashboardEngine";
 import { useReportEngine } from "@/hooks/useReportEngine";
 import { API_GOOGLE_SURVEY, API_REPORTS, API_SURVEYS, API_GOOGLE_INTEGRATIONS } from "@/lib/api";
@@ -53,10 +83,12 @@ import {
 import {
   createReportView,
   deleteReportView,
+  fetchReportEngineFlags,
   fetchSurveyDataset,
   listReportViews,
   updateReportView,
 } from "@/lib/report-views-api";
+import { isServerAggregateEligible } from "@/components/result/report-builder/DashboardWidgetRenderer";
 import type {
   ReportFilter,
   ReportViewItem,
@@ -148,6 +180,7 @@ export default function SurveyReportPage() {
     createDefaultCustomDashboard([])
   );
   const [savedViews, setSavedViews] = useState<ReportViewItem[]>([]);
+  const [savedViewsLoaded, setSavedViewsLoaded] = useState(false);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [activeCustomViewId, setActiveCustomViewId] = useState<string | null>(null);
   const [isComputedDrawerOpen, setIsComputedDrawerOpen] = useState(false);
@@ -190,18 +223,41 @@ export default function SurveyReportPage() {
     [questions, piiQuestionIds]
   );
 
+  const shouldRunReportEngine =
+    tab === "questions" ||
+    tab === "responses" ||
+    isExportModalOpen ||
+    isComputedDrawerOpen;
+
   const { output, isComputing } = useReportEngine(
     dataset?.records ?? [],
     questions,
-    reportDefinition
+    reportDefinition,
+    shouldRunReportEngine
   );
+
+  const [engineFlags, setEngineFlags] = useState<Record<string, boolean>>({});
+  const [engineFlagsLoaded, setEngineFlagsLoaded] = useState(false);
+
+  const allCustomWidgetsServerEligible = useMemo(() => {
+    if (!engineFlags.server_aggregate_enabled) return false;
+    if (!customDashboardDef.widgets || customDashboardDef.widgets.length === 0) return false;
+    return customDashboardDef.widgets.every((w) =>
+      isServerAggregateEligible(
+        w,
+        customDashboardDef.globalFilterTree,
+        Boolean(engineFlags.server_formula_enabled)
+      )
+    );
+  }, [customDashboardDef, engineFlags.server_aggregate_enabled, engineFlags.server_formula_enabled]);
 
   const { output: customDashboardOutput } =
     useCustomDashboardEngine(
       dataset?.records ?? [],
       questions,
       customDashboardDef,
-      reportDefinition.computedFields
+      reportDefinition.computedFields,
+      tab === "custom" && isExportModalOpen && !allCustomWidgetsServerEligible
     );
 
   const recordMap = useMemo(
@@ -321,11 +377,67 @@ export default function SurveyReportPage() {
     mergeWithPermanentFieldsRef.current = mergeWithPermanentFields;
   }, [mergeWithPermanentFields]);
 
-  const lastFetchedDatasetKeyRef = useRef<string>("");
+  const questionsRef = useRef(questions);
+  useEffect(() => {
+    questionsRef.current = questions;
+  }, [questions]);
+
   useEffect(() => {
     if (!surveyId) return;
-    // Chỉ tải dataset khi vào tab Báo cáo tùy chỉnh hoặc mở modal xuất file
-    if (tab !== "custom" && !isExportModalOpen) return;
+    const controller = new AbortController();
+    void fetchReportEngineFlags(surveyId, controller.signal)
+      .then((flags) => {
+        if (!controller.signal.aborted) {
+          setEngineFlags(flags);
+          setEngineFlagsLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setEngineFlagsLoaded(true);
+      });
+    return () => controller.abort();
+  }, [surveyId]);
+
+  const lastFetchedDatasetKeyRef = useRef<string>("");
+  const prefetchCustomDataset = useCallback(() => {
+    if (!surveyId || !engineFlagsLoaded || !savedViewsLoaded) return;
+    if (allCustomWidgetsServerEligible) return;
+    const fetchKey = `${surveyId}_${includePii}_${asOf}`;
+    if (lastFetchedDatasetKeyRef.current === fetchKey) return;
+    lastFetchedDatasetKeyRef.current = fetchKey;
+
+    setDatasetLoading(true);
+    void fetchSurveyDataset(surveyId, includePii)
+      .then((val) => setDataset(val))
+      .catch((cause) => {
+        console.warn("Dataset prefetch error:", cause);
+      })
+      .finally(() => setDatasetLoading(false));
+  }, [
+    allCustomWidgetsServerEligible,
+    asOf,
+    engineFlagsLoaded,
+    includePii,
+    savedViewsLoaded,
+    surveyId,
+  ]);
+
+  useEffect(() => {
+    if (!surveyId) return;
+    // Chỉ tải dataset khi vào tab Báo cáo tùy chỉnh, mở modal xuất file (khi chưa bật server_export_enabled), hoặc mở Drawer công thức
+    const needsDatasetForExport = isExportModalOpen && !engineFlags.server_export_enabled;
+    if (tab !== "custom" && !needsDatasetForExport && !isComputedDrawerOpen) return;
+    // Đợi feature flags & saved views kiểm tra xong trước khi tải payload lớn
+    if (tab === "custom" && (!engineFlagsLoaded || !savedViewsLoaded)) return;
+    // Skip tải /dataset nếu toàn bộ widget đều chạy Server-side Aggregate (trừ khi Export client / Formula Drawer)
+    if (
+      tab === "custom" &&
+      !needsDatasetForExport &&
+      !isComputedDrawerOpen &&
+      allCustomWidgetsServerEligible
+    ) {
+      return;
+    }
     const fetchKey = `${surveyId}_${includePii}_${asOf}`;
     if (lastFetchedDatasetKeyRef.current === fetchKey) return;
     lastFetchedDatasetKeyRef.current = fetchKey;
@@ -345,7 +457,18 @@ export default function SurveyReportPage() {
     return () => {
       live = false;
     };
-  }, [asOf, includePii, isExportModalOpen, surveyId, tab]);
+  }, [
+    allCustomWidgetsServerEligible,
+    asOf,
+    engineFlags.server_export_enabled,
+    engineFlagsLoaded,
+    includePii,
+    isComputedDrawerOpen,
+    isExportModalOpen,
+    savedViewsLoaded,
+    surveyId,
+    tab,
+  ]);
 
   const reloadSavedViews = useCallback(async () => {
     if (!surveyId) return;
@@ -402,7 +525,7 @@ export default function SurveyReportPage() {
           setActiveViewId(defaultView.id);
           const viewDef = (defaultView.definition as Partial<ReportDefinition>) ?? {};
           setReportDefinition({
-            ...createDefaultReportDefinition(questions),
+            ...createDefaultReportDefinition(questionsRef.current),
             ...viewDef,
             computedFields: mergeWithPermanentFieldsRef.current(viewDef.computedFields),
           });
@@ -427,8 +550,10 @@ export default function SurveyReportPage() {
       }
     } catch {
       // ignore if user lacks views access or offline
+    } finally {
+      setSavedViewsLoaded(true);
     }
-  }, [questions, surveyId]);
+  }, [surveyId]);
 
   useEffect(() => {
     void reloadSavedViews();
@@ -635,8 +760,8 @@ export default function SurveyReportPage() {
   const lastFetchedStatsKeyRef = useRef<string>("");
   useEffect(() => {
     if (!surveyId) return;
-    // Chỉ tải thống kê câu hỏi khi vào tab Phân tích câu hỏi hoặc Báo cáo tùy chỉnh
-    if (tab !== "questions" && tab !== "custom") return;
+    // Chỉ tải thống kê câu hỏi khi vào tab Phân tích câu hỏi
+    if (tab !== "questions") return;
 
     const filterKey = JSON.stringify(filter);
     const fetchKey = `${surveyId}_${filterKey}_${asOf}`;
@@ -728,7 +853,7 @@ export default function SurveyReportPage() {
     }
   };
 
-  const handleSyncGoogle = async () => {
+  const handleSyncGoogle = async (manual = false) => {
     if (!surveyId || syncingGoogle) return;
     setSyncingGoogle(true);
     setSyncGoogleMessage(null);
@@ -741,12 +866,15 @@ export default function SurveyReportPage() {
       if (!res.ok) {
         throw new Error(data.message || "Đồng bộ thất bại");
       }
+      const syncedCount = Number(data.syncedResponsesCount ?? 0);
       setSyncGoogleMessage({
         type: "success",
-        text: data.message || `Đã đồng bộ ${data.syncedResponsesCount ?? 0} phản hồi mới từ Google Forms!`,
+        text: data.message || `Đã đồng bộ ${syncedCount} phản hồi mới từ Google Forms!`,
       });
-      void loadSurvey();
-      setAsOf(Date.now());
+      if (manual || syncedCount > 0) {
+        void loadSurvey();
+        setAsOf(Date.now());
+      }
     } catch (err: unknown) {
       setSyncGoogleMessage({
         type: "error",
@@ -994,7 +1122,7 @@ export default function SurveyReportPage() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => void handleSyncGoogle()}
+                onClick={() => void handleSyncGoogle(true)}
                 disabled={syncingGoogle}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-purple-600 px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-purple-700 active:scale-[0.98] disabled:opacity-50"
               >
@@ -1086,6 +1214,8 @@ export default function SurveyReportPage() {
                 key={key}
                 type="button"
                 onClick={() => setTab(key)}
+                onMouseEnter={key === "custom" ? prefetchCustomDataset : undefined}
+                onFocus={key === "custom" ? prefetchCustomDataset : undefined}
                 aria-current={isActive ? "page" : undefined}
                 className={`flex min-h-10.5 items-center gap-2 rounded-xl px-5 text-sm font-semibold transition-all ${
                   isActive
@@ -1164,6 +1294,7 @@ export default function SurveyReportPage() {
               surveyId={surveyId}
               surveyTitle={survey?.title ?? "Khảo sát"}
               dataset={dataset}
+              datasetLoading={datasetLoading}
               questions={questions}
               fieldMetas={fieldMetas}
               recordMap={recordMap}
@@ -1182,6 +1313,8 @@ export default function SurveyReportPage() {
               onTogglePii={(nextInclude) => setIncludePii(nextInclude)}
               initialDashboardDef={customDashboardDef}
               onChangeDashboardDef={setCustomDashboardDef}
+              engineFlags={engineFlags}
+              savedViewsLoaded={savedViewsLoaded}
             />
           </div>
         ) : (
@@ -1324,59 +1457,67 @@ export default function SurveyReportPage() {
       </div>
 
       {/* REPORT BUILDER MODALS & DRAWERS */}
-      <ComputedFieldsDrawer
-        isOpen={isComputedDrawerOpen}
-        onClose={() => setIsComputedDrawerOpen(false)}
-        computedFields={reportDefinition.computedFields}
-        statuses={output.computedStatuses}
-        onChange={handleComputedFieldsChange}
-        records={dataset?.records ?? []}
-        questions={questions}
-        fieldMetas={fieldMetas}
-        canManagePermanent={canEditSurvey}
-      />
+      {isComputedDrawerOpen && (
+        <ComputedFieldsDrawer
+          isOpen={isComputedDrawerOpen}
+          onClose={() => setIsComputedDrawerOpen(false)}
+          computedFields={reportDefinition.computedFields}
+          statuses={output.computedStatuses}
+          onChange={handleComputedFieldsChange}
+          records={dataset?.records ?? []}
+          questions={questions}
+          fieldMetas={fieldMetas}
+          canManagePermanent={canEditSurvey}
+        />
+      )}
 
-      <ExportReportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        surveyId={surveyId}
-        surveyTitle={survey?.title ?? "Khảo sát"}
-        definition={reportDefinition}
-        output={output}
-        questions={questions}
-        fieldMetas={fieldMetas}
-        canExportData={Boolean(dataset?.canExportData)}
-        piiIncluded={Boolean(dataset?.piiIncluded)}
-        dashboardMode={
-          tab === "custom" && customDashboardOutput
-            ? {
-                definition: customDashboardDef,
-                output: customDashboardOutput,
-              }
-            : undefined
-        }
-      />
+      {isExportModalOpen && (
+        <ExportReportModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          surveyId={surveyId}
+          surveyTitle={survey?.title ?? "Khảo sát"}
+          definition={reportDefinition}
+          output={output}
+          questions={questions}
+          fieldMetas={fieldMetas}
+          canExportData={Boolean(dataset?.canExportData)}
+          piiIncluded={Boolean(dataset?.piiIncluded)}
+          dashboardMode={
+            tab === "custom" && customDashboardOutput
+              ? {
+                  definition: customDashboardDef,
+                  output: customDashboardOutput,
+                }
+              : undefined
+          }
+        />
+      )}
 
-      <SaveViewModal
-        isOpen={saveModalState.isOpen}
-        mode={saveModalState.mode}
-        activeView={activeSavedView}
-        onClose={() => setSaveModalState((prev) => ({ ...prev, isOpen: false }))}
-        onSubmit={handleSaveViewSubmit}
-      />
+      {saveModalState.isOpen && (
+        <SaveViewModal
+          isOpen={saveModalState.isOpen}
+          mode={saveModalState.mode}
+          activeView={activeSavedView}
+          onClose={() => setSaveModalState((prev) => ({ ...prev, isOpen: false }))}
+          onSubmit={handleSaveViewSubmit}
+        />
+      )}
 
       {/* GOOGLE ACCOUNT CONNECTION MODAL */}
-      <GoogleAccountManagerModal
-        isOpen={isGoogleConnectModalOpen}
-        onClose={() => setIsGoogleConnectModalOpen(false)}
-        title="Yêu cầu kết nối tài khoản Google"
-        description="Để chỉnh sửa biểu mẫu trên Google Forms, bạn cần liên kết một tài khoản Google có thực."
-        requiredNotice="Hệ thống cần tài khoản Google của bạn để cấp quyền chỉnh sửa biểu mẫu Google Forms trực tiếp từ Google Drive. Vui lòng kết nối tài khoản Google bên dưới."
-        onAccountChange={() => {
-          setIsGoogleConnectModalOpen(false);
-          void handleOpenGoogleEdit();
-        }}
-      />
+      {isGoogleConnectModalOpen && (
+        <GoogleAccountManagerModal
+          isOpen={isGoogleConnectModalOpen}
+          onClose={() => setIsGoogleConnectModalOpen(false)}
+          title="Yêu cầu kết nối tài khoản Google"
+          description="Để chỉnh sửa biểu mẫu trên Google Forms, bạn cần liên kết một tài khoản Google có thực."
+          requiredNotice="Hệ thống cần tài khoản Google của bạn để cấp quyền chỉnh sửa biểu mẫu Google Forms trực tiếp từ Google Drive. Vui lòng kết nối tài khoản Google bên dưới."
+          onAccountChange={() => {
+            setIsGoogleConnectModalOpen(false);
+            void handleOpenGoogleEdit();
+          }}
+        />
+      )}
     </main>
   );
 }

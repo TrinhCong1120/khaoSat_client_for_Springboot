@@ -47,7 +47,8 @@ import type {
   SurveyDataset,
   SurveyResultQuestion,
 } from "@/types/report";
-import DashboardWidgetRenderer from "./DashboardWidgetRenderer";
+import DashboardWidgetRenderer, { isServerAggregateEligible } from "./DashboardWidgetRenderer";
+import type { DrillDownRequest } from "@/lib/report-views-api";
 import BuilderConfigPanel from "./BuilderConfigPanel";
 import FilterBuilderBar from "./FilterBuilderBar";
 import DrillDownResponseDrawer from "../DrillDownResponseDrawer";
@@ -56,6 +57,7 @@ type Props = {
   surveyId: string;
   surveyTitle: string;
   dataset: SurveyDataset | null;
+  datasetLoading?: boolean;
   questions: SurveyResultQuestion[];
   fieldMetas: SurveyFieldMeta[];
   recordMap: Map<string, DatasetRecord>;
@@ -72,6 +74,8 @@ type Props = {
   onTogglePii: (included: boolean) => void;
   initialDashboardDef?: CustomDashboardDefinition;
   onChangeDashboardDef?: (def: CustomDashboardDefinition) => void;
+  engineFlags?: Record<string, boolean>;
+  savedViewsLoaded?: boolean;
 };
 
 const CHART_TYPES: Array<{ type: ChartType; label: string }> = [
@@ -87,6 +91,7 @@ export default function CustomReportTab({
   surveyId,
   surveyTitle,
   dataset,
+  datasetLoading = false,
   questions,
   fieldMetas,
   recordMap,
@@ -103,6 +108,8 @@ export default function CustomReportTab({
   onTogglePii,
   initialDashboardDef,
   onChangeDashboardDef,
+  engineFlags = {},
+  savedViewsLoaded = true,
 }: Props) {
   // Initial dashboard definition
   const [dashboardDef, setDashboardDef] = useState<CustomDashboardDefinition>(() => {
@@ -129,6 +136,9 @@ export default function CustomReportTab({
   const [drawerSubtitle, setDrawerSubtitle] = useState("");
   const [drawerRecords, setDrawerRecords] = useState<DatasetRecord[]>([]);
   const [drawerTargetQuestionId, setDrawerTargetQuestionId] = useState<string | undefined>(undefined);
+  const [drawerServerDrillDown, setDrawerServerDrillDown] = useState<
+    { surveyId: string; request: DrillDownRequest } | undefined
+  >(undefined);
 
   const prevInitialDefRef = useRef(initialDashboardDef);
   useEffect(() => {
@@ -168,12 +178,38 @@ export default function CustomReportTab({
     [onChangeDashboardDef]
   );
 
-  // Engine calculation with debounce
+  // Engine calculation with debounce (skip client pipeline when all widgets run on Server Aggregate)
+  const [serverMeta, setServerMeta] = useState<{ total: number; filtered: number } | null>(null);
+  const handleServerMeta = useCallback((total: number, filtered: number) => {
+    setServerMeta((prev) =>
+      prev && prev.total === total && prev.filtered === filtered ? prev : { total, filtered }
+    );
+  }, []);
+
+  const allWidgetsServerEligible = useMemo(() => {
+    if (!savedViewsLoaded || !engineFlags.server_aggregate_enabled) return false;
+    if (!dashboardDef.widgets || dashboardDef.widgets.length === 0) return false;
+    return dashboardDef.widgets.every((w) =>
+      isServerAggregateEligible(
+        w,
+        dashboardDef.globalFilterTree,
+        Boolean(engineFlags.server_formula_enabled)
+      )
+    );
+  }, [
+    dashboardDef.globalFilterTree,
+    dashboardDef.widgets,
+    engineFlags.server_aggregate_enabled,
+    engineFlags.server_formula_enabled,
+    savedViewsLoaded,
+  ]);
+
   const { output, isComputing } = useCustomDashboardEngine(
     dataset?.records ?? [],
     questions,
     dashboardDef,
-    sharedComputedFields
+    sharedComputedFields,
+    !allWidgetsServerEligible
   );
 
   // Starter templates
@@ -210,7 +246,26 @@ export default function CustomReportTab({
       subtitle?: string,
       targetQuestionId?: string
     ) => {
+      setDrawerServerDrillDown(undefined);
       setDrawerRecords(records);
+      setDrawerTitle(title);
+      setDrawerSubtitle(subtitle || "");
+      setDrawerTargetQuestionId(targetQuestionId);
+      setDrawerOpen(true);
+    },
+    []
+  );
+
+  const handleServerDrillDown = useCallback(
+    (
+      targetSurveyId: string,
+      request: DrillDownRequest,
+      title: string,
+      subtitle?: string,
+      targetQuestionId?: string
+    ) => {
+      setDrawerRecords([]);
+      setDrawerServerDrillDown({ surveyId: targetSurveyId, request });
       setDrawerTitle(title);
       setDrawerSubtitle(subtitle || "");
       setDrawerTargetQuestionId(targetQuestionId);
@@ -583,7 +638,11 @@ export default function CustomReportTab({
                     : "Chưa áp dụng bộ lọc chung"}
                 </span>
                 <span className="text-slate-500">
-                  {output.globalFilteredRecords.length}/{output.totalRecords} phản hồi phù hợp
+                  {datasetLoading && !dataset && !serverMeta
+                    ? "Đang nạp dữ liệu phân tích..."
+                    : serverMeta && !dataset
+                      ? `${serverMeta.filtered}/${serverMeta.total} phản hồi phù hợp`
+                      : `${output.globalFilteredRecords.length}/${output.totalRecords} phản hồi phù hợp`}
                 </span>
               </div>
 
@@ -622,7 +681,36 @@ export default function CustomReportTab({
           </div>
 
           {/* 12-COLUMN RESPONSIVE GRID OF WIDGETS */}
-          {dashboardDef.widgets.length > 0 ? (
+          {datasetLoading &&
+          !dataset &&
+          !(
+            engineFlags.server_aggregate_enabled &&
+            dashboardDef.widgets.some((w) =>
+              isServerAggregateEligible(
+                w,
+                dashboardDef.globalFilterTree,
+                Boolean(engineFlags.server_formula_enabled)
+              )
+            )
+          ) ? (
+            <div className="grid grid-cols-12 gap-5" data-testid="custom-report-loading">
+              {dashboardDef.widgets.map((widget) => (
+                <div
+                  key={widget.id}
+                  className={widget.width === "full" ? "col-span-12" : "col-span-12 lg:col-span-6"}
+                >
+                  <div className="flex h-64 flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                    <div className="h-5 w-1/3 animate-pulse rounded-md bg-slate-200 dark:bg-slate-800" />
+                    <div className="flex flex-1 items-center justify-center">
+                      <span className="text-xs font-medium text-slate-400">
+                        Đang tải dữ liệu khối {widget.title || "Báo cáo"}...
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : dashboardDef.widgets.length > 0 ? (
             <div className="grid grid-cols-12 gap-5">
               {dashboardDef.widgets.map((widget) => {
                 const isFull = widget.width === "full";
@@ -634,11 +722,21 @@ export default function CustomReportTab({
                     className={isFull ? "col-span-12" : "col-span-12 lg:col-span-6"}
                   >
                     <DashboardWidgetRenderer
+                      surveyId={surveyId}
                       widget={widget}
                       output={widgetOutput}
                       recordMap={recordMap}
                       onDrillDown={handleDrillDown}
+                      onServerDrillDown={handleServerDrillDown}
                       isSetupMode={false}
+                      serverAggregateEnabled={Boolean(
+                        savedViewsLoaded && engineFlags.server_aggregate_enabled
+                      )}
+                      serverRowsEnabled={Boolean(engineFlags.server_rows_enabled)}
+                      serverFormulaEnabled={Boolean(engineFlags.server_formula_enabled)}
+                      computedFields={dashboardDef.computedFields}
+                      globalFilterTree={dashboardDef.globalFilterTree}
+                      onServerMeta={handleServerMeta}
                       onEditWidget={() => {
                         setSelectedWidgetId(widget.id);
                         setSubPage("setup");
@@ -1392,10 +1490,20 @@ export default function CustomReportTab({
 
                     <div className="rounded-2xl border-2 border-dashed border-blue-200 bg-slate-50/50 p-2 dark:border-blue-900/50 dark:bg-slate-900/40">
                       <DashboardWidgetRenderer
+                        surveyId={surveyId}
                         widget={selectedWidget}
                         output={output.widgetOutputs[selectedWidget.id]}
                         recordMap={recordMap}
                         onDrillDown={handleDrillDown}
+                        onServerDrillDown={handleServerDrillDown}
+                        serverAggregateEnabled={Boolean(
+                        savedViewsLoaded && engineFlags.server_aggregate_enabled
+                      )}
+                        serverRowsEnabled={Boolean(engineFlags.server_rows_enabled)}
+                        serverFormulaEnabled={Boolean(engineFlags.server_formula_enabled)}
+                        computedFields={dashboardDef.computedFields}
+                        globalFilterTree={dashboardDef.globalFilterTree}
+                        onServerMeta={handleServerMeta}
                         isSetupMode={true}
                       />
                     </div>
@@ -1429,6 +1537,7 @@ export default function CustomReportTab({
         surveyId={surveyId}
         computedFields={sharedComputedFields}
         computedValues={output.computedValues}
+        serverDrillDown={drawerServerDrillDown}
       />
     </div>
   );

@@ -12,6 +12,7 @@ type Props = {
   recordMap: Map<string, DatasetRecord>;
   onChangeChart?: (next: ChartConfig) => void;
   onDrillDown: (records: DatasetRecord[], title: string, subtitle?: string) => void;
+  onServerDrillDown?: (selectedGroupValues: string[], title: string, subtitle?: string) => void;
   embedded?: boolean;
   hideToolbar?: boolean;
   chartHeight?: number;
@@ -23,6 +24,7 @@ export default function ResultChartView({
   recordMap,
   onChangeChart,
   onDrillDown,
+  onServerDrillDown,
   embedded = false,
   hideToolbar = false,
   chartHeight = 300,
@@ -274,13 +276,16 @@ export default function ResultChartView({
         name: m.label || m.agg,
         type: chart.type === "line" ? "line" : "bar",
         smooth: chart.type === "line",
+        connectNulls: chart.type === "line",
         stack: chart.type === "stackedBar" ? "total" : undefined,
         barMaxWidth: 42,
         itemStyle: {
           color: ECHARTS_PALETTE[idx % ECHARTS_PALETTE.length],
           borderRadius: chart.type === "line" ? 0 : [6, 6, 0, 0],
         },
-        data: output.rows.map((r) => r.cells[m.id]?.value ?? 0),
+        data: output.rows.map((r) =>
+          chart.type === "line" ? (r.cells[m.id]?.value ?? null) : (r.cells[m.id]?.value ?? 0)
+        ),
       })),
     };
   }, [activeMeasure, chart.enabled, chart.type, measures, output.pivotMatrix, output.rows]);
@@ -360,6 +365,10 @@ export default function ResultChartView({
                 const detailLabel = meta
                   ? `${p.colFieldLabel}: ${ck} · ${p.rowFieldLabel}: ${meta.displayLabel} [${meta.rangeMin} - ${meta.rangeMax})`
                   : `Biểu đồ · ${p.rowFieldLabel}: ${rk} / ${p.colFieldLabel}: ${ck}`;
+                if (recs.length === 0 && onServerDrillDown) {
+                  onServerDrillDown([rk, ck], detailLabel, "Đang tải danh sách phản hồi từ máy chủ...");
+                  return;
+                }
                 onDrillDown(
                   recs,
                   detailLabel,
@@ -373,6 +382,14 @@ export default function ResultChartView({
             const recs = row.groupRecordIds
               .map((id) => recordMap.get(id))
               .filter((r): r is DatasetRecord => Boolean(r));
+            if (recs.length === 0 && onServerDrillDown) {
+              onServerDrillDown(
+                row.groupValues,
+                `Biểu đồ · Nhóm: ${row.groupValues.join(" / ")}`,
+                "Đang tải danh sách phản hồi từ máy chủ..."
+              );
+              return;
+            }
             onDrillDown(
               recs,
               `Biểu đồ · Nhóm ${row.groupValues.join(" / ")}`,

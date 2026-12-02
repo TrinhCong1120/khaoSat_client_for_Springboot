@@ -18,7 +18,7 @@ import {
   type DetailExportColumn,
 } from "@/lib/report-export";
 import { buildDashboardWorkbookBuffer } from "@/lib/report-export/excel";
-import { recordReportExportLog } from "@/lib/report-views-api";
+import { exportReportExcelStream, fetchReportEngineFlags, recordReportExportLog } from "@/lib/report-views-api";
 import type { SurveyResultQuestion } from "@/types/report";
 
 type Props = {
@@ -32,6 +32,7 @@ type Props = {
   fieldMetas: SurveyFieldMeta[];
   canExportData: boolean;
   piiIncluded: boolean;
+  serverExportEnabled?: boolean;
   dashboardMode?: {
     definition: CustomDashboardDefinition;
     output: CustomDashboardOutput;
@@ -67,6 +68,7 @@ export default function ExportReportModal({
   fieldMetas,
   canExportData,
   piiIncluded,
+  serverExportEnabled,
   dashboardMode,
 }: Props) {
   const [format, setFormat] = useState<"EXCEL" | "CSV">("EXCEL");
@@ -182,21 +184,82 @@ export default function ExportReportModal({
       const baseSlug = toFileSlug(safeTitle);
 
       if (dashboardMode) {
-        const buffer = await buildDashboardWorkbookBuffer({
-          surveyTitle,
-          dashboardName: safeTitle,
-          dashboardDef: dashboardMode.definition,
-          dashboardOutput: dashboardMode.output,
-          questions,
-          fieldMetas,
-          piiIncluded: Boolean(includedUnmaskedPii),
-          includeRawDetails: includeSheets.details,
-        });
-        triggerBlobDownload(
-          buffer,
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          `${baseSlug}-${dateStamp}.xlsx`
-        );
+        let useServerExport = Boolean(serverExportEnabled);
+        if (serverExportEnabled === undefined && surveyId) {
+          try {
+            const flags = await fetchReportEngineFlags(surveyId);
+            useServerExport = Boolean(flags.server_export_enabled);
+          } catch {
+            useServerExport = false;
+          }
+        }
+        if (useServerExport) {
+          const blob = await exportReportExcelStream(surveyId, {
+            surveyTitle,
+            reportName: safeTitle,
+            globalFilterTree: dashboardMode.definition.globalFilterTree,
+            computedFields: dashboardMode.definition.computedFields,
+            widgets: dashboardMode.definition.widgets.map((w) => ({
+              title: w.title,
+              displayMode: w.displayMode,
+              query: {
+                widgetId: w.id,
+                chartType: w.chart.type,
+                groupBy: w.groupBy.map((g) => ({
+                  id: g.id,
+                  field: g.field,
+                  label: g.label,
+                  transform: g.transform,
+                  binStep: g.binStep,
+                  binCount: g.binCount,
+                  coalesceFields: g.coalesceFields,
+                  binning: g.binning,
+                })),
+                measures: w.measures.map((m) => ({
+                  id: m.id,
+                  field: m.field,
+                  agg: m.agg,
+                  label: m.label,
+                  coalesceFields: m.coalesceFields,
+                  targetOptionText: m.targetOptionText,
+                  targetOptionId: m.targetOptionId,
+                  highlightBest: m.highlightBest,
+                  highlightWorst: m.highlightWorst,
+                })),
+                filterTree: w.filterTree,
+                globalFilterTree: dashboardMode.definition.globalFilterTree,
+                ignoreGlobalFilter: w.ignoreGlobalFilter,
+                viewOptions: w.viewOptions,
+                computedFields: dashboardMode.definition.computedFields,
+              },
+            })),
+            includeSheets,
+            includePii: Boolean(includedUnmaskedPii),
+            detailFieldRefs: detailColumns.map((c) => c.fieldRef ?? c.id),
+            maskedFieldRefs: detailColumns.filter((c) => c.isPii && c.maskOnExport).map((c) => c.fieldRef ?? c.id),
+          });
+          triggerBlobDownload(
+            await blob.arrayBuffer(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            `${baseSlug}-${dateStamp}.xlsx`
+          );
+        } else {
+          const buffer = await buildDashboardWorkbookBuffer({
+            surveyTitle,
+            dashboardName: safeTitle,
+            dashboardDef: dashboardMode.definition,
+            dashboardOutput: dashboardMode.output,
+            questions,
+            fieldMetas,
+            piiIncluded: Boolean(includedUnmaskedPii),
+            includeRawDetails: includeSheets.details,
+          });
+          triggerBlobDownload(
+            buffer,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            `${baseSlug}-${dateStamp}.xlsx`
+          );
+        }
       } else if (format === "EXCEL") {
         if (!definition || !output) {
           throw new Error("Thiếu dữ liệu báo cáo để xuất.");

@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { SidebarProvider } from "@/context/SidebarContext";
+import QueryProvider from "@/components/providers/QueryProvider";
 import { Agentation } from "agentation";
 import SiteVisitTracker from "@/components/SiteVisitTracker";
 
@@ -34,15 +35,17 @@ export default function RootLayout({
         className="min-h-full flex flex-col"
         suppressHydrationWarning
       >
-          <ThemeProvider>
-            <SidebarProvider>
-              <SiteVisitTracker />
-              {children}
-              {process.env.NODE_ENV === "development" && (
-                <Agentation />
-              )}
-            </SidebarProvider>
-          </ThemeProvider>
+          <QueryProvider>
+            <ThemeProvider>
+              <SidebarProvider>
+                <SiteVisitTracker />
+                {children}
+                {process.env.NODE_ENV === "development" && (
+                  <Agentation />
+                )}
+              </SidebarProvider>
+            </ThemeProvider>
+          </QueryProvider>
         </body>
     </html>
   );

@@ -7,8 +7,8 @@ import { usePathname } from "next/navigation";
 import { useSidebar } from "../context/SidebarContext";
 import * as FiIcons from "react-icons/fi";
 import { FiChevronDown, FiMoreHorizontal } from "react-icons/fi";
-import { API_GROUPS, API_MENUS, API_SURVEYS } from "@/lib/api";
-import { getPermissions, isUserAdmin } from "@/lib/auth";
+import { API_MENUS } from "@/lib/api";
+import { clearAuth, getPermissions, getToken, getUser, isUserAdmin } from "@/lib/auth";
 
 // ======================
 // TYPE
@@ -53,12 +53,69 @@ const translationMap: Record<string, string> = {
 
 const translateName = (name: string) => translationMap[name] || name;
 
-// ======================
-// TOKEN
-// ======================
-const getToken = () =>
-  localStorage.getItem("token") ||
-  sessionStorage.getItem("token");
+const MENU_CACHE_PREFIX = "admin_sidebar_menu_v1_";
+
+const getMenuCacheKey = () => {
+  const userId = getUser()?.id;
+  return userId ? `${MENU_CACHE_PREFIX}${userId}` : null;
+};
+
+const convertMenuItems = (items: MenuResponseItem[]): NavItem[] => {
+  const admin = isUserAdmin();
+  const canManageFailed = getPermissions().includes("survey_failed_manage");
+  return items
+    .filter(
+      (item) =>
+        (admin ||
+          ![
+            "/users",
+            "/roles",
+            "/menus",
+            "/functions",
+            "/apikeys",
+            "/chatbot-data",
+          ].includes(item.path || "")) &&
+        (canManageFailed || item.path !== "/survey/failsubmit")
+    )
+    .map((item) => ({
+      name: translateName(item.name || "Menu"),
+      path: !item.path
+        ? undefined
+        : item.path === "/"
+          ? "/admin"
+          : "/admin" + item.path,
+      icon: getIcon(item.icon || ""),
+      children:
+        Array.isArray(item.children) && item.children.length > 0
+          ? convertMenuItems(item.children)
+          : undefined,
+    }));
+};
+
+const readCachedMenu = (): NavItem[] => {
+  if (typeof window === "undefined") return [];
+  const key = getMenuCacheKey();
+  if (!key) return [];
+  try {
+    const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? convertMenuItems(parsed as MenuResponseItem[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeCachedMenu = (items: MenuResponseItem[]) => {
+  if (typeof window === "undefined") return;
+  const key = getMenuCacheKey();
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+};
 
 // ======================
 // ICON HELPER
@@ -112,7 +169,7 @@ const getIcon = (iconName: string) => {
     React.ComponentType<{ size?: number }>
   >;
   const IconComponent = icons[fiName] || FiIcons.FiGrid;
-  
+
   return <IconComponent size={20} />;
 };
 
@@ -145,30 +202,33 @@ const AdminSidebar: React.FC = () => {
 
   useEffect(() => clearHoverTimers, [clearHoverTimers]);
 
-  const [menuData, setMenuData] = useState<NavItem[]>([]);
+  const [menuData, setMenuData] = useState<NavItem[]>(() => readCachedMenu());
+  const [isLoading, setIsLoading] = useState<boolean>(() => readCachedMenu().length === 0);
   const [openSubmenu, setOpenSubmenu] = useState<{ index: number } | null>(null);
   const [subMenuHeight, setSubMenuHeight] = useState<Record<string, number>>({});
   const subMenuRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // ======================
-  // FETCH MENU
+  // FETCH MENU (Stale-While-Revalidate, non-blocking)
   // ======================
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchMenu = async () => {
       try {
         const token = getToken();
-        if (!token) return;
+        if (!token) {
+          setIsLoading(false);
+          return;
+        }
 
-        const res = await fetch(
-          `${API_MENUS}/my-menu`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
+        const res = await fetch(`${API_MENUS}/my-menu`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
 
         if (res.status === 401) {
-          localStorage.clear();
-          sessionStorage.clear();
+          clearAuth();
           window.location.href = "/signin";
           return;
         }
@@ -185,37 +245,19 @@ const AdminSidebar: React.FC = () => {
           throw new Error("Dữ liệu menu không đúng định dạng");
         }
 
-        const admin = isUserAdmin();
-        const canManageFailed = getPermissions().includes("survey_failed_manage");
-        const convert = (items: MenuResponseItem[]): NavItem[] =>
-          items.filter((item) => (admin || !["/users", "/roles", "/menus", "/functions", "/apikeys", "/chatbot-data"].includes(item.path || "")) && (canManageFailed || item.path !== "/survey/failsubmit")).map((item) => ({
-            name: translateName(item.name || "Menu"),
-            path: !item.path ? undefined : item.path === "/" ? "/admin" : "/admin" + item.path,
-            icon: getIcon(item.icon || ""),
-            children:
-              Array.isArray(item.children) && item.children.length > 0
-                ? convert(item.children)
-                : undefined,
-          }));
-
-        const next = convert(data);
-        const visible = await Promise.allSettled([
-          fetch(API_GROUPS, { headers: { Authorization: `Bearer ${token}` } }).then((response) => response.ok ? response.json() : []),
-          fetch(`${API_SURVEYS}/page?page=1`, { headers: { Authorization: `Bearer ${token}` } }).then((response) => response.ok ? response.json() : null),
-        ]);
-        const groups = visible[0].status === "fulfilled" && Array.isArray(visible[0].value) ? visible[0].value : [];
-        const surveyCount = visible[1].status === "fulfilled" ? Number(visible[1].value?.totalElements ?? 0) : 0;
-        const hasSurveyMenu = (items: NavItem[]): boolean => items.some((item) => item.path === "/admin/survey" || hasSurveyMenu(item.children ?? []));
-        if ((groups.length > 0 || surveyCount > 0) && !hasSurveyMenu(next))
-          next.push({ name: "Khảo sát", path: "/admin/survey", icon: getIcon("FolderIcon") });
-        setMenuData(next);
+        const rawItems = data as MenuResponseItem[];
+        setMenuData(convertMenuItems(rawItems));
+        setIsLoading(false);
+        writeCachedMenu(rawItems);
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.warn("Không thể tải menu:", err);
-        setMenuData([]);
+        setIsLoading(false);
       }
     };
 
     fetchMenu();
+    return () => controller.abort();
   }, []);
 
   // ======================
@@ -269,56 +311,37 @@ const AdminSidebar: React.FC = () => {
   // ======================
   // RENDER MENU
   // ======================
-  const renderMenu = () => (
-    <ul className="flex flex-col gap-2">
-      {menuData.map((nav, index) => (
-        <li key={nav.name}>
-          {nav.children ? (
-            <button
-              onClick={() => toggleSubmenu(index)}
-              className={`menu-item group w-full ${
-                openSubmenu?.index === index
+  const renderMenu = () => {
+    if (isLoading && menuData.length === 0) {
+      return (
+        <ul className="flex flex-col gap-2" aria-busy="true" aria-label="Đang tải menu">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <li key={idx}>
+              <div
+                className={`h-10 rounded-xl bg-gray-100 dark:bg-gray-800/70 animate-pulse ${!expanded ? "mx-auto w-10" : "w-full"
+                  }`}
+              />
+            </li>
+          ))}
+        </ul>
+      );
+    }
+
+    return (
+      <ul className="flex flex-col gap-2">
+        {menuData.map((nav, index) => (
+          <li key={nav.name}>
+            {nav.children ? (
+              <button
+                onClick={() => toggleSubmenu(index)}
+                className={`menu-item group w-full ${openSubmenu?.index === index
                   ? "menu-item-active"
                   : "menu-item-inactive"
-              } ${!expanded ? "lg:justify-center" : "lg:justify-start"}`}
-            >
-              <span
-                className={
-                  openSubmenu?.index === index
-                    ? "menu-item-icon-active"
-                    : "menu-item-icon-inactive"
-                }
-              >
-                {nav.icon}
-              </span>
-
-              {expanded && (
-                <span className="menu-item-text font-bold text-sm">{nav.name}</span>
-              )}
-
-              {expanded && (
-                <FiChevronDown
-                  className={`ml-auto w-4 h-4 transition-transform duration-300 ${
-                    openSubmenu?.index === index
-                      ? "rotate-180 text-brand-500"
-                      : "text-gray-400 group-hover:text-gray-600"
-                  }`}
-                />
-              )}
-            </button>
-          ) : (
-            nav.path && (
-              <Link
-                href={nav.path}
-                className={`menu-item group ${
-                  isActive(nav.path)
-                    ? "menu-item-active"
-                    : "menu-item-inactive"
-                } ${!expanded ? "lg:justify-center" : ""}`}
+                  } ${!expanded ? "lg:justify-center" : "lg:justify-start"}`}
               >
                 <span
                   className={
-                    isActive(nav.path)
+                    openSubmenu?.index === index
                       ? "menu-item-icon-active"
                       : "menu-item-icon-inactive"
                   }
@@ -327,49 +350,81 @@ const AdminSidebar: React.FC = () => {
                 </span>
 
                 {expanded && (
-                  <span className="menu-item-text font-bold text-sm tracking-tight">{nav.name}</span>
+                  <span className="menu-item-text font-bold text-sm">{nav.name}</span>
                 )}
-              </Link>
-            )
-          )}
 
-          {/* SUBMENU */}
-          {nav.children && expanded && (
-            <div
-              ref={(el) => {
-                subMenuRefs.current[`${index}`] = el;
-              }}
-              className="overflow-hidden transition-all duration-300 ease-in-out"
-              style={{
-                height:
-                  openSubmenu?.index === index
-                    ? subMenuHeight[index]
-                    : 0,
-              }}
-            >
-              <ul className="mt-1 space-y-1 ml-11 border-l-2 border-gray-100 dark:border-gray-800">
-                {nav.children.map((sub) => (
-                  <li key={sub.name}>
-                    <Link
-                      href={sub.path || "#"}
-                      className={`block py-2.5 px-4 text-xs font-bold uppercase tracking-wider transition-all
-                        ${
-                          isActive(sub.path)
+                {expanded && (
+                  <FiChevronDown
+                    className={`ml-auto w-4 h-4 transition-transform duration-300 ${openSubmenu?.index === index
+                      ? "rotate-180 text-brand-500"
+                      : "text-gray-400 group-hover:text-gray-600"
+                      }`}
+                  />
+                )}
+              </button>
+            ) : (
+              nav.path && (
+                <Link
+                  href={nav.path}
+                  className={`menu-item group ${isActive(nav.path)
+                    ? "menu-item-active"
+                    : "menu-item-inactive"
+                    } ${!expanded ? "lg:justify-center" : ""}`}
+                >
+                  <span
+                    className={
+                      isActive(nav.path)
+                        ? "menu-item-icon-active"
+                        : "menu-item-icon-inactive"
+                    }
+                  >
+                    {nav.icon}
+                  </span>
+
+                  {expanded && (
+                    <span className="menu-item-text font-bold text-sm tracking-tight">{nav.name}</span>
+                  )}
+                </Link>
+              )
+            )}
+
+            {/* SUBMENU */}
+            {nav.children && expanded && (
+              <div
+                ref={(el) => {
+                  subMenuRefs.current[`${index}`] = el;
+                }}
+                className="overflow-hidden transition-all duration-300 ease-in-out"
+                style={{
+                  height:
+                    openSubmenu?.index === index
+                      ? subMenuHeight[index]
+                      : 0,
+                }}
+              >
+                <ul className="mt-1 space-y-1 ml-11 border-l-2 border-gray-100 dark:border-gray-800">
+                  {nav.children.map((sub) => (
+                    <li key={sub.name}>
+                      <Link
+                        href={sub.path || "#"}
+                        className={`block py-2.5 px-4 text-xs font-bold uppercase tracking-wider transition-all
+                        ${isActive(sub.path)
                             ? "text-brand-500 dark:text-brand-400"
                             : "text-gray-400 dark:text-gray-500 hover:text-gray-800 dark:hover:text-gray-300"
-                        }`}
-                    >
-                      {sub.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
+                          }`}
+                      >
+                        {sub.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  };
 
   // ======================
   // UI
@@ -388,29 +443,28 @@ const AdminSidebar: React.FC = () => {
     >
       {/* LOGO SECTION */}
       <div
-        className={`py-10 flex ${
-          !expanded ? "lg:justify-center" : "justify-start px-2"
-        }`}
+        className={`py-10 flex ${!expanded ? "lg:justify-center" : "justify-start px-2"
+          }`}
       >
         <Link href="/admin">
           {expanded ? (
             <div className="flex items-center gap-2">
-               <Image
-                 className="dark:hidden"
-                 src="/images/logo/logo.svg"
-                 alt="Logo"
-                 width={150}
-                 height={40}
-                 style={{ width: "auto", height: "auto" }}
-               />
-               <Image
-                 className="hidden dark:block"
-                 src="/images/logo/logo-dark.svg"
-                 alt="Logo"
-                 width={150}
-                 height={40}
-                 style={{ width: "auto", height: "auto" }}
-               />
+              <Image
+                className="dark:hidden"
+                src="/images/logo/logo.svg"
+                alt="Logo"
+                width={150}
+                height={40}
+                style={{ width: "auto", height: "auto" }}
+              />
+              <Image
+                className="hidden dark:block"
+                src="/images/logo/logo-dark.svg"
+                alt="Logo"
+                width={150}
+                height={40}
+                style={{ width: "auto", height: "auto" }}
+              />
             </div>
           ) : (
             <div className="flex size-10 items-center justify-center">
@@ -445,9 +499,8 @@ const AdminSidebar: React.FC = () => {
       <div className="border-t border-gray-100 p-2 dark:border-gray-800">
         <Link
           href="/admin/profile"
-          className={`menu-item group ${
-            isActive("/admin/profile") ? "menu-item-active" : "menu-item-inactive"
-          } ${!expanded ? "lg:justify-center" : ""}`}
+          className={`menu-item group ${isActive("/admin/profile") ? "menu-item-active" : "menu-item-inactive"
+            } ${!expanded ? "lg:justify-center" : ""}`}
           title="Tài khoản của tôi"
         >
           <span

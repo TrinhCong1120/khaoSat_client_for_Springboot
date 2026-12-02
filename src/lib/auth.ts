@@ -34,6 +34,14 @@ export function clearAuth(): void {
     localStorage.removeItem("user");
     sessionStorage.removeItem("token");
     sessionStorage.removeItem("user");
+    for (const storage of [localStorage, sessionStorage]) {
+      for (let i = storage.length - 1; i >= 0; i--) {
+        const key = storage.key(i);
+        if (key && key.startsWith("admin_sidebar_menu_v1_")) {
+          storage.removeItem(key);
+        }
+      }
+    }
   } catch {
     // ignore
   }

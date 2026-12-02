@@ -422,7 +422,8 @@ export function aggregateReport(
   questions: SurveyResultQuestion[],
   questionsById: Map<string, SurveyResultQuestion>,
   computedValues: Map<string, Record<string, unknown>>,
-  definition: ReportDefinition
+  definition: ReportDefinition,
+  options?: { includeOverview?: boolean }
 ): {
   rows: ResultRow[];
   grandTotalRow: ResultRow | null;
@@ -497,15 +498,56 @@ export function aggregateReport(
     };
   });
 
+  // Fill empty ticks for 1D continuous numeric binning (mirrors 2D pivot & server SafeSqlCompiler)
+  const primaryDim = definition.groupBy[0];
+  const hasContinuousBin = Boolean(primaryDim?.binning && primaryDim.binning.mode !== "none");
+  if (hasContinuousBin && primaryDim.binning?.fillEmptyTicks && definition.groupBy.length === 1) {
+    const observedNums = rows
+      .map((r) => Number(r.groupValues[0]))
+      .filter((n) => Number.isFinite(n));
+    const ticks = buildContinuousTickAxis(observedNums, primaryDim.binning).slice(0, 200);
+    const existingKeys = new Set(rows.map((r) => r.groupValues[0]));
+    for (const tick of ticks) {
+      if (existingKeys.has(tick.displayLabel) || existingKeys.has(tick.key)) continue;
+      const emptyCells: Record<string, ResultCell> = {};
+      for (const m of measures) {
+        const isAdditive = m.agg === "count" || m.agg === "sum";
+        emptyCells[m.id] = {
+          value: isAdditive ? 0 : null,
+          displayValue: isAdditive ? "0" : "—",
+          recordIds: [],
+        };
+      }
+      rows.push({
+        rowKey: tick.displayLabel,
+        groupValues: [tick.displayLabel],
+        groupRecordIds: [],
+        cells: emptyCells,
+      });
+    }
+  }
+
   // Sort rows
   const { sortBy, sortDir, maxGroups } = definition.viewOptions;
+  const sortMeasureExists = Boolean(sortBy && measures.some((m) => m.id === sortBy));
   rows.sort((a, b) => {
     const dir = sortDir === "asc" ? 1 : -1;
-    if (!sortBy || sortBy === "group") {
+    if (hasContinuousBin) {
+      const na = Number(a.groupValues[0]);
+      const nb = Number(b.groupValues[0]);
+      const aNum = Number.isFinite(na);
+      const bNum = Number.isFinite(nb);
+      const binDir = sortBy === "group" ? dir : 1;
+      if (aNum && bNum) return (na - nb) * binDir;
+      if (aNum) return -1;
+      if (bNum) return 1;
+      return a.groupValues.join(" ").localeCompare(b.groupValues.join(" "), "vi", { numeric: true }) * binDir;
+    }
+    if (!sortBy || sortBy === "group" || !sortMeasureExists) {
       return (
         a.groupValues
           .join(" ")
-          .localeCompare(b.groupValues.join(" "), "vi", { numeric: true }) * dir
+          .localeCompare(b.groupValues.join(" "), "vi", { numeric: true }) * (sortMeasureExists || sortBy === "group" ? dir : 1)
       );
     }
     const va = a.cells[sortBy]?.value;
@@ -581,8 +623,11 @@ export function aggregateReport(
     );
   }
 
-  // Overview stats per question computed strictly on filteredRecords
-  const overviewQuestions = computeOverviewQuestions(filteredRecords, questions);
+  // Overview stats per question computed strictly on filteredRecords (skip for custom dashboard widgets)
+  const overviewQuestions =
+    options?.includeOverview === false
+      ? []
+      : computeOverviewQuestions(filteredRecords, questions);
 
   return { rows, grandTotalRow, pivotMatrix, overviewQuestions };
 }

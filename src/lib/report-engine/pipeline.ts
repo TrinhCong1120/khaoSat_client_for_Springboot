@@ -72,6 +72,17 @@ export function runCustomDashboardPipeline(
   sharedComputedFields?: ComputedField[]
 ): CustomDashboardOutput {
   const start = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const widgets = dashboardDef.widgets ?? [];
+  if (records.length === 0) {
+    return {
+      totalRecords: records.length,
+      globalFilteredRecords: records,
+      computedValues: new Map(),
+      computedStatuses: [],
+      widgetOutputs: {},
+      durationMs: 0,
+    };
+  }
   const questionsById = new Map<string, SurveyResultQuestion>(questions.map((q) => [q.id, q]));
 
   // 1. Merge computed fields (shared + dashboardDef)
@@ -122,18 +133,13 @@ export function runCustomDashboardPipeline(
       viewOptions: widget.viewOptions,
     };
 
-    const { rows, grandTotalRow, pivotMatrix, overviewQuestions } = aggregateReport(
+    const { rows, grandTotalRow, pivotMatrix } = aggregateReport(
       widgetFiltered,
       questions,
       questionsById,
       computedValues,
-      widgetDef
-    );
-
-    const computedOverview = computeOverviewComputedFields(
-      widgetFiltered,
-      mergedComputedFields,
-      computedValues
+      widgetDef,
+      { includeOverview: false }
     );
 
     const wEnd = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -146,8 +152,8 @@ export function runCustomDashboardPipeline(
       rows,
       grandTotalRow,
       pivotMatrix,
-      overviewQuestions: [...overviewQuestions, ...(computedOverview as OverviewQuestionSummary[])],
-      computedOverviewQuestions: computedOverview,
+      overviewQuestions: [],
+      computedOverviewQuestions: [],
       durationMs: Math.round(wEnd - wStart),
     };
   }
